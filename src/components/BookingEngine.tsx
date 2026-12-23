@@ -14,7 +14,6 @@ import {
   QrCode,
   Building2,
   Copy,
-  ExternalLink,
   CheckCircle2,
   ShieldCheck,
   Clock,
@@ -72,9 +71,11 @@ const COPY = {
       qr: { label: 'QR Yape / Plin', subtitle: 'Pago instantáneo' },
       transfer: { label: 'Transferencia', subtitle: 'BCP / Interbank / BBVA' },
     },
-    linkTitle: 'Link de Pago Seguro',
-    linkDesc: 'Paga con tarjeta de crédito o débito (Visa, Mastercard, Amex) vía Culqi / MercadoPago / Niubiz.',
-    linkCta: (soles: number) => `Ir al Link de Pago (${formatDualPrice(soles)})`,
+    linkTitle: 'Solicitar Link de Pago / Tarjeta',
+    linkDesc: 'Aún no tenemos pago en línea automático. Te enviamos el link por WhatsApp para pagar con tarjeta de crédito o débito.',
+    linkCta: (soles: number) => `Solicitar link por WhatsApp (${formatDualPrice(soles)})`,
+    linkDisclaimer: '* Sujeto a disponibilidad y condiciones del mar en San Bartolo. Escríbenos por WhatsApp para recibir tu link de pago y confirmar.',
+    sendLinkRequest: 'Solicitar link de pago por WhatsApp',
     qrNumberLabel: 'Número Yape / Plin',
     qrAmountLabel: 'Monto exacto',
     copyAmount: 'Copiar monto',
@@ -132,9 +133,11 @@ const COPY = {
       qr: { label: 'Yape / Plin QR', subtitle: 'Instant transfer' },
       transfer: { label: 'Bank Transfer', subtitle: 'BCP / Interbank / BBVA' },
     },
-    linkTitle: 'Secure Payment Link',
-    linkDesc: 'Pay by credit or debit card (Visa, Mastercard, Amex) via Culqi / MercadoPago / Niubiz.',
-    linkCta: (soles: number) => `Pay Now (${formatDualPrice(soles)})`,
+    linkTitle: 'Request Payment Link / Card',
+    linkDesc: 'Online checkout is not active yet. We will send you the payment link on WhatsApp to pay by credit or debit card.',
+    linkCta: (soles: number) => `Request link on WhatsApp (${formatDualPrice(soles)})`,
+    linkDisclaimer: '* Subject to swell & ocean conditions in San Bartolo. Message us on WhatsApp to receive your payment link and lock in your spot.',
+    sendLinkRequest: 'Request payment link on WhatsApp',
     qrNumberLabel: 'Yape / Plin Number',
     qrAmountLabel: 'Exact amount',
     copyAmount: 'Copy amount',
@@ -511,6 +514,7 @@ const StepThree = ({
   whatsapp,
   paymentMethod,
   setPaymentMethod,
+  linkWhatsAppUrl,
 }: {
   lang: Language;
   category: Category;
@@ -523,6 +527,7 @@ const StepThree = ({
   whatsapp: string;
   paymentMethod: PaymentMethod;
   setPaymentMethod: (m: PaymentMethod) => void;
+  linkWhatsAppUrl: string;
 }) => {
   const t = COPY[lang];
   const categoryLabel = t.categories[category];
@@ -600,12 +605,12 @@ const StepThree = ({
             <ShieldCheck size={20} className="text-emerald-600 shrink-0" />
           </div>
           <a
-            href={`https://pagos.jahsurfperu.com/checkout?amount=${totalPrice}&plan=${encodeURIComponent(planName)}`}
+            href={linkWhatsAppUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] bg-slate-900 text-white py-3 px-4 rounded-xl text-xs font-bold hover:bg-slate-800 transition-colors touch-manipulation"
           >
-            <ExternalLink size={14} />
+            <MessageCircle size={15} />
             {t.linkCta(totalPrice)}
           </a>
         </div>
@@ -673,7 +678,9 @@ const StepThree = ({
         </div>
       )}
 
-      <p className="text-xs text-slate-400 text-center">{t.disclaimer}</p>
+      <p className="text-xs text-slate-400 text-center">
+        {paymentMethod === 'link' ? t.linkDisclaimer : t.disclaimer}
+      </p>
     </div>
   );
 };
@@ -725,10 +732,20 @@ export const BookingEngine = ({ defaultCategory, defaultPlanIndex, onClose }: Bo
     if (step > 1) setStep((s) => (s - 1) as Step);
   };
 
-  const getWhatsAppUrl = (refCode: string) => {
+  const getWhatsAppUrl = (refCode?: string) => {
     const waNum = toWhatsAppNumber();
     const categoryLabel = t.categories[category];
     const paymentLabel = t.paymentMethods[paymentMethod].label;
+
+    if (paymentMethod === 'link') {
+      const refSuffix = refCode ? ` (${refCode})` : '';
+      const msg =
+        lang === 'en'
+          ? `Hi JAH SURF Peru (San Bartolo), I would like to pay my booking${refSuffix} with a Payment Link / Card:\n- Class: ${categoryLabel}\n- Plan: ${selectedPlan.name}\n- Name: ${name.trim()}\n- Participants: ${numPeople}\n- Date: ${date}\n- Time: ${time}\n- Total: ${formatDualPrice(totalPrice)}\n- Payment method: ${paymentLabel} (Card)\n- WhatsApp: ${whatsapp.trim()}\n\nCould you please send me the payment link? Thanks!`
+          : `Hola JAH SURF Peru (San Bartolo), quiero pagar mi reserva${refSuffix} con Link de Pago / Tarjeta:\n- Clase: ${categoryLabel}\n- Plan: ${selectedPlan.name}\n- Nombre: ${name.trim()}\n- Personas: ${numPeople}\n- Fecha: ${date}\n- Horario: ${time}\n- Total: ${formatDualPrice(totalPrice)}\n- Método de pago: ${paymentLabel} (Tarjeta)\n- Mi WhatsApp: ${whatsapp.trim()}\n\n¿Me podrían enviar el link de pago? ¡Gracias!`;
+      return `https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`;
+    }
+
     const msg =
       lang === 'en'
         ? `Hi JAH SURF Peru (San Bartolo), I confirm my booking (${refCode}):\n- Class: ${categoryLabel}\n- Plan: ${selectedPlan.name}\n- Name: ${name.trim()}\n- Participants: ${numPeople}\n- Date: ${date}\n- Time: ${time}\n- Total: ${formatDualPrice(totalPrice)}\n- Payment: ${paymentLabel}\n- WhatsApp: ${whatsapp.trim()}`
@@ -795,7 +812,7 @@ export const BookingEngine = ({ defaultCategory, defaultPlanIndex, onClose }: Bo
             className="flex-1 inline-flex items-center justify-center gap-2 bg-primary text-white py-3.5 px-5 rounded-2xl font-bold text-sm hover:bg-primary/90 transition-colors shadow-md shadow-primary/20"
           >
             <MessageCircle size={17} />
-            {t.sendVoucher}
+            {paymentMethod === 'link' ? t.sendLinkRequest : t.sendVoucher}
           </a>
           {onClose && (
             <button
@@ -927,6 +944,7 @@ export const BookingEngine = ({ defaultCategory, defaultPlanIndex, onClose }: Bo
             whatsapp={whatsapp}
             paymentMethod={paymentMethod}
             setPaymentMethod={setPaymentMethod}
+            linkWhatsAppUrl={getWhatsAppUrl()}
           />
         )}
       </div>
