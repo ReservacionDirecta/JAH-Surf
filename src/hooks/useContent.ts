@@ -1,14 +1,28 @@
 import { useState, useEffect } from 'react';
 
-interface ContentData {
+export interface ContentImageItem {
+  id: string;
+  src: string;
+  alt: string;
+}
+
+export interface ContentVideoItem {
+  id: string;
+  url: string;
+  title?: string;
+  orientation?: 'landscape' | 'portrait';
+}
+
+export interface ContentData {
   heroTitle?: string;
   heroSubtitle?: string;
   heroImageUrl?: string;
   aboutTitle?: string;
   aboutText?: string;
   aboutImageUrl?: string;
-  experienceImages?: Array<{ id: string; src: string; alt: string }>;
-  videoLinks?: Array<{ id: string; url: string; title?: string }>;
+  galleryImages?: ContentImageItem[];
+  experienceImages?: ContentImageItem[];
+  videoLinks?: ContentVideoItem[];
   [key: string]: unknown;
 }
 

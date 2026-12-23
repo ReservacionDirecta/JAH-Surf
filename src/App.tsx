@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Menu,
   X,
@@ -21,12 +21,21 @@ import {
   Play,
   Image as ImageIcon,
   Globe,
+  Maximize2,
 } from 'lucide-react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './AuthProvider';
 import { PRICE_TABLES } from './constants';
 import { toWhatsAppNumber } from './utils/whatsapp';
+import {
+  collectAvailableImages,
+  getPreferredVideo,
+  prioritizeImagesByViewport,
+  useImageOrientations,
+  useIsMobileViewport,
+  type MediaOrientation,
+} from './utils/media';
 import { useContent } from './hooks/useContent';
 import { useSettings } from './hooks/useSettings';
 import { LanguageProvider, useLanguage, toUsd } from './i18n';
@@ -62,7 +71,7 @@ const Navbar = () => {
       if (isMobileMenuOpen) return;
       setIsScrolled(window.scrollY > 40);
 
-      const sections = ['inicio', 'nosotros', 'clases', 'reserva', 'contacto'];
+      const sections = ['inicio', 'nosotros', 'galeria', 'clases', 'reserva', 'contacto'];
       const current = sections.find((section) => {
         const element = document.getElementById(section);
         if (element) {
@@ -111,6 +120,7 @@ const Navbar = () => {
       ? [
           { name: 'Inicio', href: '#inicio', id: 'inicio' },
           { name: 'Escuela', href: '#nosotros', id: 'nosotros' },
+          { name: 'Galería', href: '#galeria', id: 'galeria' },
           { name: 'Clases', href: '#clases', id: 'clases' },
           { name: 'Reservar', href: '#reserva', id: 'reserva' },
           { name: 'Contacto', href: '#contacto', id: 'contacto' },
@@ -118,6 +128,7 @@ const Navbar = () => {
       : [
           { name: 'Home', href: '#inicio', id: 'inicio' },
           { name: 'School', href: '#nosotros', id: 'nosotros' },
+          { name: 'Gallery', href: '#galeria', id: 'galeria' },
           { name: 'Classes', href: '#clases', id: 'clases' },
           { name: 'Book', href: '#reserva', id: 'reserva' },
           { name: 'Contact', href: '#contacto', id: 'contacto' },
@@ -146,7 +157,7 @@ const Navbar = () => {
             <Logo size="sm" shape="circle" className="w-11 h-11 text-[10px]" />
           </a>
 
-          <div className="hidden md:flex items-center gap-7">
+          <div className="hidden md:flex items-center gap-5 lg:gap-7">
             {navLinks.map((link) => (
               <a
                 key={link.name}
@@ -251,46 +262,66 @@ const Navbar = () => {
 const Hero = () => {
   const { content } = useContent();
   const { lang } = useLanguage();
-  const heroVideoUrl = content.videoLinks?.find((v) => v.url)?.url;
+  const prefersReducedMotion = useReducedMotion();
+  const isMobile = useIsMobileViewport(768);
 
-  const gallerySlides = [
-    content.heroImageUrl,
-    ...(content.experienceImages || []).map((img) => img.src),
-  ].filter((src): src is string => Boolean(src));
+  const allImages = useMemo(
+    () => collectAvailableImages(content, DEFAULT_HERO_IMAGES, lang),
+    [content, lang]
+  );
+  const orientations = useImageOrientations(allImages);
+  const slides = useMemo(
+    () => prioritizeImagesByViewport(allImages, orientations, isMobile),
+    [allImages, orientations, isMobile]
+  );
 
-  const slides = gallerySlides.length > 0 ? gallerySlides : DEFAULT_HERO_IMAGES;
+  const heroVideo = useMemo(
+    () => getPreferredVideo(content.videoLinks, isMobile),
+    [content.videoLinks, isMobile]
+  );
+  const heroVideoUrl = heroVideo?.url;
+
   const [activeSlide, setActiveSlide] = useState(0);
-  const [showVideo, setShowVideo] = useState(Boolean(heroVideoUrl));
+  const [showVideo, setShowVideo] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
 
   useEffect(() => {
-    setShowVideo(Boolean(heroVideoUrl));
-  }, [heroVideoUrl]);
+    setActiveSlide((prev) => (slides.length > 0 ? prev % slides.length : 0));
+  }, [slides.length]);
 
   useEffect(() => {
-    if (showVideo || slides.length <= 1) return;
+    if (showVideo && !heroVideoUrl) setShowVideo(false);
+  }, [showVideo, heroVideoUrl]);
+
+  useEffect(() => {
+    if (showVideo || isPaused || slides.length <= 1) return;
     const timer = setInterval(() => {
       setActiveSlide((prev) => (prev + 1) % slides.length);
-    }, 5000);
+    }, 5500);
     return () => clearInterval(timer);
-  }, [showVideo, slides.length]);
+  }, [showVideo, isPaused, slides.length]);
 
-  const nextSlide = () => {
+  const nextSlide = useCallback(() => {
     setShowVideo(false);
     setActiveSlide((prev) => (prev + 1) % slides.length);
-  };
+  }, [slides.length]);
 
-  const prevSlide = () => {
+  const prevSlide = useCallback(() => {
     setShowVideo(false);
     setActiveSlide((prev) => (prev - 1 + slides.length) % slides.length);
-  };
+  }, [slides.length]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     setTouchStartX(e.touches[0]?.clientX ?? null);
+    setIsPaused(true);
   };
 
   const handleTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
-    if (touchStartX === null) return;
+    if (touchStartX === null) {
+      setIsPaused(false);
+      return;
+    }
     const endX = e.changedTouches[0]?.clientX ?? touchStartX;
     const deltaX = endX - touchStartX;
     if (deltaX > 45) {
@@ -299,6 +330,12 @@ const Hero = () => {
       nextSlide();
     }
     setTouchStartX(null);
+    setIsPaused(false);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key === 'ArrowRight') nextSlide();
+    if (e.key === 'ArrowLeft') prevSlide();
   };
 
   const heroTitle = content.heroTitle || 'JAH SURF';
@@ -321,44 +358,88 @@ const Hero = () => {
     );
   };
 
+  const activeImg = slides[activeSlide] || slides[0];
+  const maxVisibleDots = 8;
+
   return (
     <section
       id="inicio"
+      tabIndex={0}
+      aria-label={lang === 'es' ? 'Carrusel principal JAH SURF Perú' : 'JAH SURF Peru hero carousel'}
+      onKeyDown={handleKeyDown}
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className="relative min-h-[100svh] flex flex-col justify-between overflow-hidden bg-slate-950 touch-pan-y"
+      className="relative min-h-[100svh] flex flex-col justify-between overflow-hidden bg-slate-950 touch-pan-y focus:outline-none"
     >
       <div className="absolute inset-0 z-0">
         {showVideo && heroVideoUrl ? (
           <VideoBackground
             url={heroVideoUrl}
-            poster={slides[0]}
+            poster={activeImg?.src}
+            title={heroVideo?.title || 'JAH SURF Perú'}
             overlayClassName="bg-gradient-to-b from-slate-950/70 via-slate-950/40 to-slate-950/85"
           />
         ) : (
           <>
             <div className="absolute inset-0 overflow-hidden">
-              <div
-                className="flex h-full transition-transform duration-700 ease-out will-change-transform"
-                style={{ transform: `translateX(-${activeSlide * 50}%)` }}
-              >
-                {[...slides, ...slides].map((src, idx) => (
+              {slides.map((slide, idx) => {
+                const isActive = idx === activeSlide;
+                const isAdjacent =
+                  idx === (activeSlide + 1) % slides.length ||
+                  idx === (activeSlide - 1 + slides.length) % slides.length;
+                return (
                   <img
-                    key={`${src}-${idx}`}
-                    src={src}
-                    alt={`Surf en San Bartolo - JAH SURF ${idx + 1}`}
-                    className="flex-shrink-0 w-auto h-full object-cover"
+                    key={slide.id}
+                    src={slide.src}
+                    alt={slide.alt}
+                    aria-hidden={!isActive}
+                    loading={idx === 0 || isActive || isAdjacent ? 'eager' : 'lazy'}
                     fetchPriority={idx === 0 ? 'high' : 'auto'}
+                    decoding={idx === 0 ? 'sync' : 'async'}
+                    className={`absolute inset-0 w-full h-full object-cover object-center ${
+                      prefersReducedMotion
+                        ? isActive
+                          ? 'opacity-100'
+                          : 'opacity-0'
+                        : `transition-[opacity,transform] duration-[900ms] ease-out will-change-[opacity,transform] ${
+                            isActive
+                              ? 'opacity-100 scale-100'
+                              : 'opacity-0 scale-[1.04] pointer-events-none'
+                          }`
+                    }`}
                   />
-                ))}
-              </div>
+                );
+              })}
             </div>
-            <div className="absolute inset-0 bg-gradient-to-b from-slate-950/70 via-slate-950/40 to-slate-950/85" />
+            <div className="absolute inset-0 bg-gradient-to-b from-slate-950/65 via-slate-950/35 to-slate-950/85" />
           </>
         )}
       </div>
 
-      <div className="container mx-auto px-4 sm:px-6 relative z-10 flex-1 flex flex-col justify-between items-center text-center pt-[calc(5.5rem+env(safe-area-inset-top))] sm:pt-28 md:pt-32 pb-20 sm:pb-24">
+      {!showVideo && slides.length > 1 && (
+        <>
+          <button
+            type="button"
+            onClick={prevSlide}
+            aria-label={lang === 'es' ? 'Imagen anterior' : 'Previous image'}
+            className="hidden md:flex absolute left-5 lg:left-8 top-1/2 -translate-y-1/2 z-20 w-12 h-12 rounded-full items-center justify-center bg-slate-950/40 hover:bg-slate-950/70 text-white border border-white/20 backdrop-blur-md transition-all hover:scale-105 cursor-pointer"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <button
+            type="button"
+            onClick={nextSlide}
+            aria-label={lang === 'es' ? 'Siguiente imagen' : 'Next image'}
+            className="hidden md:flex absolute right-5 lg:right-8 top-1/2 -translate-y-1/2 z-20 w-12 h-12 rounded-full items-center justify-center bg-slate-950/40 hover:bg-slate-950/70 text-white border border-white/20 backdrop-blur-md transition-all hover:scale-105 cursor-pointer"
+          >
+            <ChevronRight size={22} />
+          </button>
+        </>
+      )}
+
+      <div className="container mx-auto px-4 sm:px-6 relative z-10 flex-1 flex flex-col justify-between items-center text-center pt-[calc(5.5rem+env(safe-area-inset-top))] sm:pt-28 md:pt-32 pb-24 sm:pb-24">
         <div className="flex flex-col items-center max-w-3xl mx-auto">
           <span className="inline-flex items-center gap-2 px-4 py-1.5 bg-white/10 backdrop-blur-md text-white/95 text-[11px] sm:text-xs font-bold uppercase tracking-[0.16em] sm:tracking-[0.22em] mb-4 sm:mb-6 rounded-full border border-white/20">
             <MapPin size={13} className="text-secondary" />
@@ -369,7 +450,7 @@ const Hero = () => {
             {renderHeroTitle()}
           </h1>
 
-          <p className="text-sm sm:text-lg md:text-2xl text-white/90 max-w-2xl mx-auto font-normal leading-relaxed">
+          <p className="text-sm sm:text-lg md:text-2xl text-white/90 max-w-2xl mx-auto font-normal leading-relaxed drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)]">
             {lang === 'es'
               ? content.heroSubtitle ||
                 'Clases de surf para locales y surf guiding en San Bartolo, Peñascal y La Isla. Instructores certificados y equipo completo incluido.'
@@ -394,13 +475,21 @@ const Hero = () => {
         </div>
       </div>
 
-      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-3 py-0.5 rounded-full bg-slate-950/50 backdrop-blur-md border border-white/15">
+      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-950/55 backdrop-blur-md border border-white/15 max-w-[calc(100vw-2rem)]">
         {heroVideoUrl && (
           <button
             type="button"
             onClick={() => setShowVideo((v) => !v)}
-            className="flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-2.5 text-[11px] font-bold uppercase tracking-wider text-white/90 hover:text-secondary border-r border-white/20 transition-colors"
-            title={showVideo ? 'Ver galería de fotos' : 'Ver video de fondo'}
+            className="flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-2.5 text-[11px] font-bold uppercase tracking-wider text-white/90 hover:text-secondary border-r border-white/20 transition-colors cursor-pointer"
+            title={
+              showVideo
+                ? lang === 'es'
+                  ? 'Ver carrusel de fotos'
+                  : 'View photo carousel'
+                : lang === 'es'
+                  ? 'Ver video de fondo'
+                  : 'View background video'
+            }
           >
             {showVideo ? <ImageIcon size={13} /> : <Play size={13} />}
             <span className="hidden sm:inline">
@@ -412,34 +501,40 @@ const Hero = () => {
         <button
           type="button"
           onClick={prevSlide}
-          aria-label="Previous image"
-          className="text-white/75 hover:text-white transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+          aria-label={lang === 'es' ? 'Imagen anterior' : 'Previous image'}
+          className="text-white/80 hover:text-white transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer"
         >
           <ChevronLeft size={16} />
         </button>
 
-        <div className="flex items-center gap-1.5">
-          {slides.map((_, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => {
-                setShowVideo(false);
-                setActiveSlide(idx);
-              }}
-              aria-label={`Slide ${idx + 1}`}
-              className={`h-1.5 rounded-full transition-all ${
-                !showVideo && activeSlide === idx ? 'w-5 bg-secondary' : 'w-1.5 bg-white/40 hover:bg-white/70'
-              }`}
-            />
-          ))}
-        </div>
+        {slides.length <= maxVisibleDots ? (
+          <div className="flex items-center gap-1.5 px-1">
+            {slides.map((_, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => {
+                  setShowVideo(false);
+                  setActiveSlide(idx);
+                }}
+                aria-label={`${lang === 'es' ? 'Ir a imagen' : 'Go to slide'} ${idx + 1}`}
+                className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                  !showVideo && activeSlide === idx ? 'w-5 bg-secondary' : 'w-1.5 bg-white/40 hover:bg-white/75'
+                }`}
+              />
+            ))}
+          </div>
+        ) : (
+          <span className="px-2 text-[11px] font-mono font-bold text-white/90 tabular-nums whitespace-nowrap">
+            {activeSlide + 1} / {slides.length}
+          </span>
+        )}
 
         <button
           type="button"
           onClick={nextSlide}
-          aria-label="Next image"
-          className="text-white/75 hover:text-white transition-colors p-0.5"
+          aria-label={lang === 'es' ? 'Siguiente imagen' : 'Next image'}
+          className="text-white/80 hover:text-white transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer"
         >
           <ChevronRight size={16} />
         </button>
@@ -489,12 +584,27 @@ const TrustBar = () => {
 const SchoolExperience = () => {
   const { content } = useContent();
   const { lang } = useLanguage();
-  const photos = (content.experienceImages || []).filter((p) => p.src).slice(0, 4);
+  const isMobile = useIsMobileViewport(768);
+
+  const allImages = useMemo(
+    () => collectAvailableImages(content, DEFAULT_HERO_IMAGES, lang),
+    [content, lang]
+  );
+  const orientations = useImageOrientations(allImages);
+  const featured = useMemo(() => {
+    const prioritized = prioritizeImagesByViewport(allImages, orientations, isMobile);
+    if (content.aboutImageUrl) {
+      const aboutImg = prioritized.find((img) => img.src === content.aboutImageUrl);
+      const rest = prioritized.filter((img) => img.src !== content.aboutImageUrl);
+      if (aboutImg) return [aboutImg, ...rest].slice(0, 3);
+    }
+    return prioritized.slice(0, 3);
+  }, [allImages, orientations, isMobile, content.aboutImageUrl]);
 
   return (
     <section id="nosotros" className="py-16 md:py-24 section-paper section-divider">
       <div className="container mx-auto px-4 sm:px-6">
-        <div className="grid lg:grid-cols-12 gap-10 items-center mb-12">
+        <div className="grid lg:grid-cols-12 gap-10 items-center">
           <div className="lg:col-span-5">
             <span className="text-xs font-black uppercase tracking-[0.2em] text-primary">
               {lang === 'es' ? 'Filosofía Costera' : 'Coastal Philosophy'}
@@ -533,26 +643,300 @@ const SchoolExperience = () => {
           </div>
 
           <div className="lg:col-span-7 grid grid-cols-2 gap-3 sm:gap-4">
-            {(photos.length > 0 ? photos : DEFAULT_HERO_IMAGES.map((src) => ({ src, alt: 'Jah Surf' }))).map(
-              (photo, i) => (
-                <div
-                  key={i}
-                  className={`rounded-2xl overflow-hidden bg-slate-100 ${
-                    i === 0 ? 'col-span-2 aspect-[16/9]' : 'aspect-[4/3]'
-                  }`}
-                >
-                  <img
-                    src={photo.src}
-                    alt={photo.alt || 'Experiencia Jah Surf'}
-                    className="w-full h-full object-cover hover:scale-105 transition-transform duration-700"
-                    loading="lazy"
-                  />
-                </div>
-              )
-            )}
+            {featured.map((photo, i) => (
+              <div
+                key={photo.id}
+                className={`rounded-2xl overflow-hidden bg-slate-100 shadow-sm ${
+                  i === 0 ? 'col-span-2 aspect-[16/9]' : isMobile ? 'aspect-[4/5]' : 'aspect-[4/3]'
+                }`}
+              >
+                <img
+                  src={photo.src}
+                  alt={photo.alt}
+                  className="w-full h-full object-cover object-center hover:scale-105 transition-transform duration-700"
+                  loading="lazy"
+                />
+              </div>
+            ))}
           </div>
         </div>
       </div>
+    </section>
+  );
+};
+
+type GalleryFilter = 'all' | MediaOrientation;
+
+const Gallery = () => {
+  const { content } = useContent();
+  const { lang } = useLanguage();
+  const isMobile = useIsMobileViewport(768);
+  const prefersReducedMotion = useReducedMotion();
+
+  const allImages = useMemo(
+    () => collectAvailableImages(content, DEFAULT_HERO_IMAGES, lang),
+    [content, lang]
+  );
+  const orientations = useImageOrientations(allImages);
+  const prioritizedImages = useMemo(
+    () => prioritizeImagesByViewport(allImages, orientations, isMobile),
+    [allImages, orientations, isMobile]
+  );
+
+  const [filter, setFilter] = useState<GalleryFilter>('all');
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [touchStartX, setTouchStartX] = useState<number | null>(null);
+
+  const availableFilters = useMemo(() => {
+    const counts: Record<MediaOrientation, number> = {
+      landscape: 0,
+      portrait: 0,
+      square: 0,
+    };
+    prioritizedImages.forEach((img) => {
+      if (img.orientation) counts[img.orientation] += 1;
+    });
+    const list: GalleryFilter[] = ['all'];
+    const order: MediaOrientation[] = isMobile
+      ? ['portrait', 'square', 'landscape']
+      : ['landscape', 'square', 'portrait'];
+    order.forEach((key) => {
+      if (counts[key] > 0) list.push(key);
+    });
+    return { list, counts };
+  }, [prioritizedImages, isMobile]);
+
+  const displayedImages = useMemo(() => {
+    if (filter === 'all') return prioritizedImages;
+    return prioritizedImages.filter((img) => img.orientation === filter);
+  }, [prioritizedImages, filter]);
+
+  const closeLightbox = useCallback(() => setLightboxIndex(null), []);
+  const nextLightbox = useCallback(() => {
+    setLightboxIndex((prev) =>
+      prev === null ? null : (prev + 1) % displayedImages.length
+    );
+  }, [displayedImages.length]);
+  const prevLightbox = useCallback(() => {
+    setLightboxIndex((prev) =>
+      prev === null ? null : (prev - 1 + displayedImages.length) % displayedImages.length
+    );
+  }, [displayedImages.length]);
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeLightbox();
+      if (e.key === 'ArrowRight') nextLightbox();
+      if (e.key === 'ArrowLeft') prevLightbox();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [lightboxIndex, closeLightbox, nextLightbox, prevLightbox]);
+
+  const filterLabels: Record<GalleryFilter, string> =
+    lang === 'es'
+      ? { all: 'Todas', landscape: 'Horizontales', portrait: 'Verticales', square: 'Cuadradas' }
+      : { all: 'All', landscape: 'Landscape', portrait: 'Portrait', square: 'Square' };
+
+  const activePhoto = lightboxIndex !== null ? displayedImages[lightboxIndex] : null;
+
+  return (
+    <section id="galeria" className="py-16 md:py-24 section-sand section-divider">
+      <div className="container mx-auto px-4 sm:px-6">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
+          <div>
+            <span className="text-xs font-black uppercase tracking-[0.2em] text-primary">
+              {lang === 'es' ? 'Galería de la Comunidad' : 'Community Gallery'}
+            </span>
+            <h2 className="text-3xl sm:text-5xl font-display font-black text-slate-900 mt-2 uppercase tracking-tight">
+              {lang === 'es' ? (
+                <>
+                  Momentos en <span className="text-primary">San Bartolo</span>
+                </>
+              ) : (
+                <>
+                  Sessions in <span className="text-primary">San Bartolo</span>
+                </>
+              )}
+            </h2>
+            <p className="text-slate-600 text-sm sm:text-base mt-2 max-w-xl">
+              {lang === 'es'
+                ? 'Fotos reales de nuestras clases, alumnos y olas. Priorizamos el formato que mejor se ve en tu pantalla.'
+                : 'Real shots from our sessions, crew, and waves — prioritized to match your screen orientation.'}
+            </p>
+          </div>
+
+          {availableFilters.list.length > 2 && (
+            <div className="flex flex-wrap gap-2">
+              {availableFilters.list.map((key) => {
+                const count =
+                  key === 'all' ? prioritizedImages.length : availableFilters.counts[key];
+                const active = filter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setFilter(key);
+                      setLightboxIndex(null);
+                    }}
+                    className={`min-h-[40px] px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer touch-manipulation ${
+                      active
+                        ? 'bg-slate-900 text-white shadow-sm'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    {filterLabels[key]} <span className="opacity-60 ml-1">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 auto-rows-auto">
+          {displayedImages.map((photo, idx) => {
+            const isLandscape = photo.orientation === 'landscape';
+            const isPortrait = photo.orientation === 'portrait';
+            const cardSpan =
+              !isMobile && isLandscape && displayedImages.length > 4
+                ? 'md:col-span-2'
+                : '';
+            const aspectClass = isPortrait
+              ? 'aspect-[3/4]'
+              : isLandscape
+                ? 'aspect-[16/10]'
+                : 'aspect-square';
+
+            return (
+              <button
+                key={photo.id}
+                type="button"
+                onClick={() => setLightboxIndex(idx)}
+                className={`group relative rounded-2xl overflow-hidden bg-slate-200/70 text-left shadow-sm hover:shadow-xl transition-all duration-300 cursor-pointer focus:outline-none ${cardSpan} ${aspectClass}`}
+              >
+                <img
+                  src={photo.src}
+                  alt={photo.alt}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-700"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-300 flex items-end justify-between p-3 sm:p-4">
+                  <span className="text-white text-xs font-semibold line-clamp-1 pr-2">
+                    {photo.alt}
+                  </span>
+                  <span className="w-8 h-8 rounded-full bg-white/20 backdrop-blur-md text-white flex items-center justify-center shrink-0">
+                    <Maximize2 size={14} />
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <AnimatePresence>
+        {activePhoto && lightboxIndex !== null && (
+          <motion.div
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? { opacity: 1 } : { opacity: 0 }}
+            className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-4 sm:p-8"
+            onClick={closeLightbox}
+            onTouchStart={(e) => setTouchStartX(e.touches[0]?.clientX ?? null)}
+            onTouchEnd={(e) => {
+              if (touchStartX === null) return;
+              const deltaX = (e.changedTouches[0]?.clientX ?? touchStartX) - touchStartX;
+              if (deltaX > 45) prevLightbox();
+              else if (deltaX < -45) nextLightbox();
+              setTouchStartX(null);
+            }}
+          >
+            <div className="w-full max-w-5xl flex items-center justify-between mb-4">
+              <span className="text-xs font-mono font-bold text-white/75 tabular-nums">
+                {lightboxIndex + 1} / {displayedImages.length}
+              </span>
+              <button
+                type="button"
+                onClick={closeLightbox}
+                aria-label={lang === 'es' ? 'Cerrar galería' : 'Close gallery'}
+                className="min-h-[44px] min-w-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div
+              className="relative w-full max-w-5xl flex-1 flex items-center justify-center min-h-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {displayedImages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={prevLightbox}
+                  aria-label={lang === 'es' ? 'Anterior' : 'Previous'}
+                  className="hidden sm:flex absolute left-0 z-10 w-12 h-12 rounded-full bg-white/10 hover:bg-white/25 text-white items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronLeft size={24} />
+                </button>
+              )}
+
+              <img
+                src={activePhoto.src}
+                alt={activePhoto.alt}
+                className="max-h-[75vh] max-w-full w-auto h-auto object-contain rounded-2xl shadow-2xl"
+              />
+
+              {displayedImages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={nextLightbox}
+                  aria-label={lang === 'es' ? 'Siguiente' : 'Next'}
+                  className="hidden sm:flex absolute right-0 z-10 w-12 h-12 rounded-full bg-white/10 hover:bg-white/25 text-white items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronRight size={24} />
+                </button>
+              )}
+            </div>
+
+            <div className="mt-4 flex flex-col items-center gap-3">
+              <p className="text-sm text-white/90 text-center max-w-xl">{activePhoto.alt}</p>
+              {displayedImages.length > 1 && (
+                <div className="flex sm:hidden items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      prevLightbox();
+                    }}
+                    className="min-h-[44px] min-w-[44px] rounded-full bg-white/15 text-white flex items-center justify-center"
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      nextLightbox();
+                    }}
+                    className="min-h-[44px] min-w-[44px] rounded-full bg-white/15 text-white flex items-center justify-center"
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 };
@@ -632,7 +1016,7 @@ const Pricing = ({ onSelectCategory }: { onSelectCategory: (cat: Category) => vo
   };
 
   return (
-    <section id="clases" className="py-16 md:py-24 section-sand section-divider">
+    <section id="clases" className="py-16 md:py-24 section-paper section-divider">
       <div className="container mx-auto px-4 sm:px-6">
         <div className="text-center mb-12">
           <span className="text-xs font-black uppercase tracking-[0.2em] text-primary">
@@ -731,7 +1115,7 @@ const Booking = ({ selectedCategory }: { selectedCategory: Category }) => {
 
   if (!settings.reservationsEnabled) {
     return (
-      <section id="reserva" className="py-16 md:py-24 section-paper section-divider">
+      <section id="reserva" className="py-16 md:py-24 section-sand section-divider">
         <div className="container mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-5xl font-display font-black text-slate-900 mb-4 uppercase tracking-tight">
             {lang === 'es' ? 'Reservas Cerradas' : 'Bookings Closed'}
@@ -747,7 +1131,7 @@ const Booking = ({ selectedCategory }: { selectedCategory: Category }) => {
   }
 
   return (
-    <section id="reserva" className="py-16 md:py-24 section-paper section-divider">
+    <section id="reserva" className="py-16 md:py-24 section-sand section-divider">
       <div className="container mx-auto px-4 sm:px-6">
         <div className="text-center mb-10">
           <span className="text-xs font-black uppercase tracking-[0.2em] text-primary">
@@ -941,6 +1325,7 @@ export default function App() {
                       <Hero />
                       <TrustBar />
                       <SchoolExperience />
+                      <Gallery />
                       <Pricing onSelectCategory={setSelectedCategory} />
                       <Booking selectedCategory={selectedCategory} />
                       <FaqSection />
